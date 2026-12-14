@@ -6,7 +6,7 @@
 }:
 rustPlatform.buildRustPackage {
   pname = "hub";
-  version = "0.3.0";
+  version = "0.4.0";
   src = lib.fileset.toSource {
     root = ./.;
     fileset = lib.fileset.unions [
@@ -20,7 +20,7 @@ rustPlatform.buildRustPackage {
     ln -s hub $out/bin/mutq
   '';
   meta = {
-    description = "One command for all of my machines: the mutation-testing queue, nodes, wake and sleep";
+    description = "One command for all of my machines: deploy, builds, logs, clipboard, the mutation-testing queue, wake and sleep";
     homepage = "https://github.com/blockgameentity/hub";
     mainProgram = "hub";
     platforms = lib.platforms.unix;

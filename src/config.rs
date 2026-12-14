@@ -15,6 +15,67 @@ pub struct Config {
     /// The node that keeps the queue (pueue) and answers for the others.
     pub hub: String,
     pub nodes: BTreeMap<String, Node>,
+    /// Where the shared services are, on the tailnet.
+    #[serde(default)]
+    pub services: Services,
+    /// What this machine has that hub's root commands need (join, trusted-boot).
+    #[serde(default)]
+    pub host: Host,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Services {
+    /// `hub serve` on the hub, e.g. `http://desu.example.ts.net:7480`: wake
+    /// and the shared clipboard, without a Tailscale SSH login.
+    #[serde(default)]
+    pub serve: Option<String>,
+    /// ntfy's tailnet entrance (publishing needs no token there), e.g.
+    /// `http://desu.example.ts.net:2586`.
+    #[serde(default)]
+    pub notify: Option<String>,
+    /// The flake every machine is built from, for machines without a clone.
+    #[serde(default)]
+    pub flake: Option<String>,
+    /// The local clone of it (`/etc/nixos`).
+    #[serde(default)]
+    pub flake_dir: Option<String>,
+    /// The binary cache's tailnet host (the netrc `machine`).
+    #[serde(default)]
+    pub cache: Option<String>,
+    /// The sccache-dist scheduler, e.g. `http://desu.example.ts.net:10600`.
+    #[serde(default)]
+    pub build_scheduler: Option<String>,
+    /// The container registry's push address on the tailnet
+    /// (`desu.example.ts.net:5000`); `hub join` logs podman in there.
+    #[serde(default)]
+    pub registry: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Host {
+    /// Secure Boot + TPM2 unlock (`hub trusted-boot`).
+    #[serde(default)]
+    pub trusted_boot: Option<TrustedBoot>,
+    /// Uploads to the private binary cache (`hub join` fetches its token).
+    #[serde(default)]
+    pub cache_client: bool,
+    /// Runs an sccache-dist build server (`hub join` fetches its token).
+    #[serde(default)]
+    pub build_server: bool,
+    /// Can send Nix builds to the worker (`hub join` fetches the SSH key).
+    #[serde(default)]
+    pub nix_builder: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrustedBoot {
+    /// The LUKS device sealed to the TPM.
+    pub device: String,
+    #[serde(default)]
+    pub pin: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -37,6 +98,9 @@ pub struct Node {
     /// Suspends itself when idle (`hub idle`); the hub wakes it for work.
     #[serde(default)]
     pub sleeps: bool,
+    /// Runs an sccache-dist build server: `hub build` wakes it.
+    #[serde(default)]
+    pub builds: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -88,7 +152,13 @@ impl Config {
                 ..Node::default()
             },
         );
-        Config { me, hub, nodes }
+        Config {
+            me,
+            hub,
+            nodes,
+            services: Services::default(),
+            host: Host::default(),
+        }
     }
 
     fn check(&self) -> Result<()> {
@@ -110,6 +180,11 @@ impl Config {
 
     pub fn is_hub(&self) -> bool {
         self.me == self.hub
+    }
+
+    /// This machine's own entry, if it is one of the nodes.
+    pub fn me_node(&self) -> Option<&Node> {
+        self.nodes.get(&self.me)
     }
 
     pub fn hub_node(&self) -> &Node {

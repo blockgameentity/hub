@@ -7,14 +7,22 @@
 //!
 //! Called as `mutq`, it is `hub queue`.
 
+mod build;
 mod cloud;
 mod config;
+mod deploy;
+mod fleet;
+mod http;
 mod job;
+mod join;
 mod nodes;
 mod profile;
 mod pueue;
 mod queue;
 mod runner;
+mod serve;
+mod trustedboot;
+mod util;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -95,6 +103,140 @@ enum Top {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Put the pushed nixos-config commit on a machine (default: this one).
+    Deploy {
+        node: Option<String>,
+        /// Push the current branch first if the commit is not on origin.
+        #[arg(long)]
+        push: bool,
+        /// Make it the boot default instead of switching now.
+        #[arg(long)]
+        boot: bool,
+        /// Go back to the generation before the current one.
+        #[arg(long, conflicts_with_all = ["push", "boot"])]
+        rollback: bool,
+    },
+    /// One Rust build over every machine: `cargo build ARGS` with sccache-dist.
+    Build {
+        /// The cargo command (build, test, clippy, ...).
+        #[arg(long, default_value = "build")]
+        cmd: String,
+        /// Do not wake sleeping build servers.
+        #[arg(long)]
+        no_wake: bool,
+        /// Only show the build servers.
+        #[arg(long)]
+        status: bool,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// A machine's system log (collected on the hub, so even while it is off).
+    Logs {
+        node: String,
+        #[arg(short, long)]
+        follow: bool,
+        #[arg(short = 'n', long)]
+        lines: Option<u32>,
+        #[arg(short, long)]
+        unit: Option<String>,
+        /// This boot only.
+        #[arg(short, long)]
+        boot: bool,
+        #[arg(short = 'S', long)]
+        since: Option<String>,
+        #[arg(short, long)]
+        priority: Option<String>,
+        #[arg(short, long)]
+        grep: Option<String>,
+        /// Anything else for journalctl, after `--`.
+        #[arg(last = true)]
+        rest: Vec<String>,
+    },
+    /// The shared clipboard: one for all machines.
+    #[command(subcommand)]
+    Clip(ClipCmd),
+    /// Send files to a machine (Taildrop), or with no --to, to i.desu.re.
+    Send {
+        #[arg(required = true)]
+        files: Vec<String>,
+        #[arg(short, long)]
+        to: Option<String>,
+    },
+    /// A notification on every phone that follows the topic (ntfy.desu.re).
+    Notify {
+        #[arg(required = true)]
+        message: Vec<String>,
+        #[arg(short, long, default_value = "hub")]
+        title: String,
+        #[arg(long, default_value = "hub")]
+        topic: String,
+        /// 1 (min) to 5 (urgent).
+        #[arg(short, long, default_value_t = 3)]
+        priority: u8,
+        /// ntfy tags/emoji, comma separated.
+        #[arg(long, default_value = "")]
+        tags: String,
+    },
+    /// Once per machine: collect its secrets from the hub (cache, builds, history).
+    Join,
+    /// Secure Boot with our keys, then TPM2 unlock: run once per step.
+    TrustedBoot {
+        #[arg(long, hide = true)]
+        device: Option<String>,
+        #[arg(long, hide = true, requires = "device")]
+        pin: bool,
+    },
+    /// On the hub: the tailnet daemon (wake, shared clipboard).
+    Serve {
+        #[arg(long, default_value = "0.0.0.0:7480")]
+        listen: String,
+    },
+    #[command(hide = true)]
+    Handoff { host: String },
+    #[command(hide = true)]
+    DeployTarget {
+        #[arg(long)]
+        rev: String,
+        #[arg(long)]
+        host: String,
+        #[arg(long)]
+        boot: bool,
+        #[arg(long)]
+        ping: Option<String>,
+    },
+    #[command(hide = true)]
+    DeployActivate {
+        #[arg(long)]
+        system: String,
+        #[arg(long)]
+        boot: bool,
+        #[arg(long)]
+        ping: Option<String>,
+    },
+    #[command(hide = true)]
+    DeployStatus {
+        #[arg(long)]
+        since: u64,
+    },
+}
+
+#[derive(Subcommand)]
+enum ClipCmd {
+    /// This machine's clipboard becomes the shared one (`-`: from stdin).
+    Copy {
+        #[arg(value_parser = ["-"])]
+        stdin: Option<String>,
+        /// With `-`: the content's mime type.
+        #[arg(long = "type")]
+        mime: Option<String>,
+    },
+    /// The shared clipboard becomes this machine's (`-`: to stdout).
+    Paste {
+        #[arg(value_parser = ["-"])]
+        stdout: Option<String>,
+    },
+    /// What is on the shared clipboard.
+    Show,
 }
 
 fn main() -> ExitCode {
@@ -134,26 +276,91 @@ fn run(cfg: &Config, cmd: &Top) -> Result<ExitCode> {
             forward(&cfg.hub_node().ssh, "hub", &["nodes".into()], false)
         }
         Top::Nodes => nodes::list(cfg).map(|()| ExitCode::SUCCESS),
-        Top::Wake { node, timeout } if !cfg.is_hub() => forward(
-            &cfg.hub_node().ssh,
-            "hub",
-            &[
-                "wake".into(),
-                node.clone(),
-                "--timeout".into(),
-                timeout.to_string(),
-            ],
-            false,
-        ),
         Top::Wake { node, timeout } => {
-            let n = cfg.node(node)?;
-            if nodes::wake_and_wait(node, n, Duration::from_secs(*timeout))? {
-                println!("{node} is up");
-                Ok(ExitCode::SUCCESS)
-            } else {
-                anyhow::bail!("{node} did not come up within {timeout}s")
-            }
+            fleet::wake(cfg, node, *timeout)?;
+            println!("{node} is up");
+            Ok(ExitCode::SUCCESS)
         }
+        Top::Deploy {
+            node,
+            rollback: true,
+            ..
+        } => deploy::rollback(cfg, node.as_deref()),
+        Top::Deploy {
+            node, push, boot, ..
+        } => deploy::deploy(cfg, node.as_deref(), *push, *boot),
+        Top::DeployTarget {
+            rev,
+            host,
+            boot,
+            ping,
+        } => deploy::target(cfg, rev, host, *boot, ping.as_deref()),
+        Top::DeployActivate { system, boot, ping } => {
+            deploy::activate(system, *boot, ping.as_deref())
+        }
+        Top::DeployStatus { since } => deploy::status(*since),
+        Top::Build { status: true, .. } => build::status(),
+        Top::Build {
+            cmd, no_wake, args, ..
+        } => build::build(cfg, cmd, !no_wake, args),
+        Top::Logs {
+            node,
+            follow,
+            lines,
+            unit,
+            boot,
+            since,
+            priority,
+            grep,
+            rest,
+        } => fleet::logs(
+            cfg,
+            node,
+            &fleet::LogArgs {
+                follow: *follow,
+                lines: *lines,
+                unit: unit.as_deref(),
+                boot: *boot,
+                since: since.as_deref(),
+                priority: priority.as_deref(),
+                grep: grep.as_deref(),
+                rest,
+            },
+        ),
+        Top::Clip(ClipCmd::Copy { stdin, mime }) => {
+            fleet::clip_copy(cfg, stdin.is_some(), mime.as_deref()).map(|()| ExitCode::SUCCESS)
+        }
+        Top::Clip(ClipCmd::Paste { stdout }) => {
+            fleet::clip_paste(cfg, stdout.is_some()).map(|()| ExitCode::SUCCESS)
+        }
+        Top::Clip(ClipCmd::Show) => fleet::clip_show(cfg).map(|()| ExitCode::SUCCESS),
+        Top::Send { files, to } => {
+            fleet::send(cfg, files, to.as_deref()).map(|()| ExitCode::SUCCESS)
+        }
+        Top::Notify {
+            message,
+            title,
+            topic,
+            priority,
+            tags,
+        } => {
+            let tags: Vec<&str> = tags.split(',').filter(|t| !t.is_empty()).collect();
+            fleet::notify(cfg, topic, title, &message.join(" "), *priority, &tags)
+                .map(|()| ExitCode::SUCCESS)
+        }
+        Top::Join => join::join(cfg).map(|()| ExitCode::SUCCESS),
+        Top::Handoff { host } => {
+            println!("{}", serde_json::to_string(&join::handoff(host)?)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Top::TrustedBoot {
+            device: Some(device),
+            pin,
+        } => trustedboot::run(device, *pin).map(|()| ExitCode::SUCCESS),
+        Top::TrustedBoot { device: None, .. } => {
+            trustedboot::start(cfg).map(|()| ExitCode::SUCCESS)
+        }
+        Top::Serve { listen } => serve::run(cfg, listen).map(|()| ExitCode::SUCCESS),
         Top::Idle {
             after,
             load,
