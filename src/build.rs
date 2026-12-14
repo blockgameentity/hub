@@ -28,7 +28,7 @@ fn dist_status() -> String {
         .unwrap_or_default()
 }
 
-/// "2 servers, 28 CPUs" out of sccache's status JSON, or why not.
+/// "2 build servers, 28 CPUs offered" out of sccache's status JSON, or why not.
 fn describe(status: &str) -> String {
     let v: serde_json::Value = match serde_json::from_str(status) {
         Ok(v) => v,
@@ -38,7 +38,7 @@ fn describe(status: &str) -> String {
     if let Some(s) = v.get("SchedulerStatus").and_then(|s| s.get(1)) {
         let n = |k: &str| s.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
         return format!(
-            "{} build servers, {} CPUs, {} jobs running",
+            "{} build servers, {} CPUs offered, {} jobs running",
             n("num_servers"),
             n("num_cpus"),
             n("in_progress")
@@ -113,7 +113,7 @@ mod tests {
     #[test]
     fn status_lines() {
         let s = r#"{"SchedulerStatus":["http://desu:10600/",{"num_servers":3,"num_cpus":44,"in_progress":2}]}"#;
-        assert_eq!(describe(s), "3 build servers, 44 CPUs, 2 jobs running");
+        assert_eq!(describe(s), "3 build servers, 44 CPUs offered, 2 jobs running");
         assert!(describe("\"Disabled\"").contains("off"));
         assert_eq!(describe(""), "sccache is not running");
     }

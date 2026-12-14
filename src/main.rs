@@ -8,6 +8,7 @@
 //! Called as `mutq`, it is `hub queue`.
 
 mod build;
+mod capacity;
 mod cloud;
 mod config;
 mod deploy;
@@ -50,6 +51,45 @@ struct Cli {
 struct Mutq {
     #[command(subcommand)]
     command: queue::Cmd,
+}
+
+/// `hub capacity`: what each machine can give the fleet's builds.
+#[derive(Subcommand)]
+enum CapacityCmd {
+    /// Every machine's free threads, as the hub has them (the default).
+    Show,
+    /// Measure this machine, report it, and write the files builds read.
+    Daemon {
+        /// Where sccache-cpus, capacity.json and prom/ go.
+        #[arg(long, default_value = "/run/hub-capacity")]
+        dir: PathBuf,
+        /// Seconds between measurements.
+        #[arg(long, default_value_t = 5)]
+        interval: u64,
+        /// The sccache-dist build server's cgroup (its own compiles do not
+        /// count against what it offers). Repeatable.
+        #[arg(long)]
+        own: Vec<PathBuf>,
+        /// Do not report to the hub (a machine that only sends builds away).
+        #[arg(long)]
+        no_report: bool,
+        /// Keep this Nix builders file up to date from every machine's report.
+        #[arg(long)]
+        nix_machines: Option<PathBuf>,
+        /// List sleeping builders too (they are woken when Nix connects).
+        #[arg(long)]
+        wake_sleepers: bool,
+        /// The SSH key the builders file names.
+        #[arg(long, default_value = "/var/lib/secrets/hub-builder.key")]
+        key: String,
+    },
+    /// The Nix builders file this machine would use now.
+    Machines {
+        #[arg(long)]
+        wake_sleepers: bool,
+        #[arg(long, default_value = "/var/lib/secrets/hub-builder.key")]
+        key: String,
+    },
 }
 
 /// The cloud drives as the pool's cold tier (run on the hub, as root).
@@ -115,6 +155,11 @@ enum Top {
         /// Go back to the generation before the current one.
         #[arg(long, conflicts_with_all = ["push", "boot"])]
         rollback: bool,
+    },
+    /// What each machine can give the fleet's builds right now.
+    Capacity {
+        #[command(subcommand)]
+        cmd: Option<CapacityCmd>,
     },
     /// One Rust build over every machine: `cargo build ARGS` with sccache-dist.
     Build {
@@ -299,6 +344,43 @@ fn run(cfg: &Config, cmd: &Top) -> Result<ExitCode> {
             deploy::activate(system, *boot, ping.as_deref())
         }
         Top::DeployStatus { since } => deploy::status(*since),
+        Top::Capacity {
+            cmd: None | Some(CapacityCmd::Show),
+        } => capacity::show(cfg).map(|()| ExitCode::SUCCESS),
+        Top::Capacity {
+            cmd:
+                Some(CapacityCmd::Daemon {
+                    dir,
+                    interval,
+                    own,
+                    no_report,
+                    nix_machines,
+                    wake_sleepers,
+                    key,
+                }),
+        } => capacity::daemon(
+            cfg,
+            &capacity::DaemonArgs {
+                dir,
+                interval: Duration::from_secs((*interval).max(1)),
+                own,
+                report: !no_report,
+                nix_machines: nix_machines.as_deref(),
+                wake: *wake_sleepers,
+                key,
+            },
+        )
+        .map(|()| ExitCode::SUCCESS),
+        Top::Capacity {
+            cmd: Some(CapacityCmd::Machines { wake_sleepers, key }),
+        } => {
+            let seen = capacity::fetch(cfg)?;
+            print!(
+                "{}",
+                capacity::nix_machines(cfg, &seen, *wake_sleepers, key)
+            );
+            Ok(ExitCode::SUCCESS)
+        }
         Top::Build { status: true, .. } => build::status(),
         Top::Build {
             cmd, no_wake, args, ..

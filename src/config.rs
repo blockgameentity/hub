@@ -64,7 +64,7 @@ pub struct Host {
     /// Runs an sccache-dist build server (`hub join` fetches its token).
     #[serde(default)]
     pub build_server: bool,
-    /// Can send Nix builds to the worker (`hub join` fetches the SSH key).
+    /// Can send Nix builds to the other machines (`hub join` fetches the SSH key).
     #[serde(default)]
     pub nix_builder: bool,
 }
@@ -101,6 +101,31 @@ pub struct Node {
     /// Runs an sccache-dist build server: `hub build` wakes it (if it sleeps or has a `mac`).
     #[serde(default)]
     pub builds: bool,
+    /// Builds Nix derivations for the other machines (ssh-ng, as
+    /// `nix-ssh@hub-NAME`): `hub capacity` lists it in their builders file.
+    #[serde(default)]
+    pub nix_builder: bool,
+    /// How much one of its CPU threads compiles, against the fastest
+    /// machine's (1.0); measured once, with every thread busy.
+    #[serde(default)]
+    pub speed: Option<f64>,
+    /// The share of its CPU threads the fleet's builds may fill (1.0: all of
+    /// them; a server keeps some for its services).
+    #[serde(default)]
+    pub ceiling: Option<f64>,
+    /// Its CPU threads: what it offers while asleep, before it has reported.
+    #[serde(default)]
+    pub threads: Option<u32>,
+}
+
+impl Node {
+    pub fn speed(&self) -> f64 {
+        self.speed.unwrap_or(1.0)
+    }
+
+    pub fn ceiling(&self) -> f64 {
+        self.ceiling.unwrap_or(1.0).clamp(0.0, 1.0)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]

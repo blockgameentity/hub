@@ -7,7 +7,7 @@
 //!   sccache-server.token   for a machine that runs a build server
 //!   sccache-client.token   to send builds to the scheduler
 //!   atuin.user, atuin.password, atuin.key   the shared shell history
-//!   hub-builder.key        SSH key for Nix builds on the worker
+//!   hub-builder.key        SSH key for Nix builds on the other machines
 //!   registry.user, registry.token   podman's push login (the image builder)
 //!
 //! The root-only ones land in /var/lib/secrets (one sudo), the rest in this

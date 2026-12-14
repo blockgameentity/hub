@@ -6,6 +6,8 @@
 //!   PUT  /clip                    the shared clipboard (body + Content-Type)
 //!   GET  /clip
 //!   POST /notify                  publish to ntfy (JSON), with the hub's token
+//!   PUT  /capacity/NODE           a machine's free threads for builds (JSON)
+//!   GET  /capacity                every machine's, with their age
 //!   GET  /health
 //!
 //! It listens on the tailnet only (the firewall opens its port on tailscale0);
@@ -19,6 +21,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 
+use crate::capacity::Board;
 use crate::config::Config;
 use crate::{http, nodes};
 
@@ -79,10 +82,21 @@ fn text(status: u16, msg: impl Into<String>) -> (u16, String, Vec<u8>) {
     (status, "text/plain; charset=utf-8".into(), b)
 }
 
-fn handle(cfg: &Config, req: &http::Request) -> (u16, String, Vec<u8>) {
+fn handle(cfg: &Config, board: &Board, req: &http::Request) -> (u16, String, Vec<u8>) {
     let (path, query) = req.path.split_once('?').unwrap_or((&req.path, ""));
     match (req.method.as_str(), path) {
         ("GET", "/health") => text(200, "ok"),
+        ("GET", "/capacity") => (200, "application/json".into(), board.json()),
+        ("PUT", p) if p.starts_with("/capacity/") => {
+            let name = &p["/capacity/".len()..];
+            if cfg.node(name).is_err() {
+                return text(404, format!("no node {name:?}"));
+            }
+            match board.put(name, &req.body) {
+                Ok(()) => text(200, "ok"),
+                Err(e) => text(400, format!("{e:#}")),
+            }
+        }
         ("POST", "/notify") => match relay_notify(&req.body) {
             Ok((status, body)) => (status, "application/json".into(), body),
             Err(e) => text(502, format!("{e:#}")),
@@ -116,12 +130,13 @@ fn handle(cfg: &Config, req: &http::Request) -> (u16, String, Vec<u8>) {
                 Err(e) => text(500, format!("{e:#}")),
             }
         }
-        (_, "/clip" | "/health" | "/notify") => text(405, "method not allowed"),
+        (_, "/clip" | "/health" | "/notify" | "/capacity") => text(405, "method not allowed"),
         _ => text(404, "not found"),
     }
 }
 
 pub fn run(cfg: &Config, listen: &str) -> Result<()> {
     let cfg = Arc::new(cfg.clone());
-    http::serve(listen, move |req| handle(&cfg, req))
+    let board = Arc::new(Board::default());
+    http::serve(listen, move |req| handle(&cfg, &board, req))
 }

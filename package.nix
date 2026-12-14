@@ -6,7 +6,7 @@
 }:
 rustPlatform.buildRustPackage {
   pname = "hub";
-  version = "0.4.0";
+  version = "0.5.0";
   src = lib.fileset.toSource {
     root = ./.;
     fileset = lib.fileset.unions [
