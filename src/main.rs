@@ -7,6 +7,7 @@
 //!
 //! Called as `mutq`, it is `hub queue`.
 
+mod cloud;
 mod config;
 mod job;
 mod nodes;
@@ -43,11 +44,32 @@ struct Mutq {
     command: queue::Cmd,
 }
 
+/// The cloud drives as the pool's cold tier (run on the hub, as root).
+#[derive(Subcommand)]
+enum CloudCmd {
+    /// Move least recently used files from full local disks to the cloud.
+    Tier {
+        #[arg(long, default_value = "/etc/hub/cloud.json")]
+        config: PathBuf,
+        /// Say what would move, without moving it.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Local disks, cloud space, and today's upload budget.
+    Status {
+        #[arg(long, default_value = "/etc/hub/cloud.json")]
+        config: PathBuf,
+    },
+}
+
 #[derive(Subcommand)]
 enum Top {
     /// The cargo-mutants queue (also installed as `mutq`).
     #[command(subcommand, alias = "q")]
     Queue(queue::Cmd),
+    /// The cloud drives as the pool's cold tier.
+    #[command(subcommand)]
+    Cloud(CloudCmd),
     /// Every machine: up, asleep or off, and its share of the queue.
     #[command(alias = "ls")]
     Nodes,
@@ -102,6 +124,12 @@ fn main() -> ExitCode {
 fn run(cfg: &Config, cmd: &Top) -> Result<ExitCode> {
     match cmd {
         Top::Queue(q) => queue::dispatch(cfg, q),
+        Top::Cloud(CloudCmd::Tier { config, dry_run }) => {
+            cloud::tier(&cloud::load(config)?, *dry_run).map(|()| ExitCode::SUCCESS)
+        }
+        Top::Cloud(CloudCmd::Status { config }) => {
+            cloud::status(&cloud::load(config)?).map(|()| ExitCode::SUCCESS)
+        }
         Top::Nodes if !cfg.is_hub() => {
             forward(&cfg.hub_node().ssh, "hub", &["nodes".into()], false)
         }

@@ -15,6 +15,7 @@ state is forwarded to it over Tailscale SSH.
 | `hub wake NODE` | Wake-on-LAN from the hub, then wait until it answers. |
 | `hub idle` | On a worker, from a timer: suspend after 30 idle minutes. |
 | `hub queue balance` | On the hub, from a timer: idle nodes take queued jobs (woken first). |
+| `hub cloud tier` / `status` | On the hub, nightly: old files from full local disks move to the encrypted cloud drives (rclone), keeping their paths in the pool. |
 
 `mutq` is the same binary: `mutq add ...` is `hub queue add ...`.
 

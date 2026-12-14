@@ -2,7 +2,7 @@
 description = "One command for all of my machines: the mutation-testing queue, nodes, wake and sleep"
 publish = false
 name = "hub"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 
 [dependencies]
