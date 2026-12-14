@@ -1,0 +1,39 @@
+# hub
+
+One command for all of my machines: a server (the hub), a worker that sleeps
+until there is work, two workstations and a Mac, over Tailscale. The same
+binary runs everywhere; each machine's `$HUB_CONFIG` (written by
+[nixos-config](https://github.com/blockgameentity/nixos-config), `home/hub.nix`)
+says which machine it is and what the others do. Anything that needs the hub's
+state is forwarded to it over Tailscale SSH.
+
+| Command | |
+| --- | --- |
+| `hub queue add OWNER/REPO` | Queue a cargo-mutants pass; Claude Code fixes the tests from the results and opens a pull request. `--shards N`, `-p PKG`, `--on NODE`. |
+| `hub queue status` / `log` / `follow` / `cancel` | The queue, per node. |
+| `hub nodes` | Every machine: up, asleep or off, and its share of the queue. |
+| `hub wake NODE` | Wake-on-LAN from the hub, then wait until it answers. |
+| `hub idle` | On a worker, from a timer: suspend after 30 idle minutes. |
+| `hub queue balance` | On the hub, from a timer: idle nodes take queued jobs (woken first). |
+
+`mutq` is the same binary: `mutq add ...` is `hub queue add ...`.
+
+## How the queue spreads
+
+The queue is [pueue](https://github.com/Nukesor/pueue) on the hub, one group
+per node that runs jobs. `add` puts jobs in the hub's group. Every few minutes
+`balance` gives each node with a free slot and nothing queued one job from the
+back of the busiest line; a sleeping node is woken and served once it answers.
+A job in another node's group runs there over SSH, its output streaming into
+pueue on the hub, so `log` and `follow` work the same for every node. A node
+that never wakes gets the job sent back to the hub's line. `add --on NODE`
+pins a job to a node.
+
+## Build
+
+```
+nix build github:blockgameentity/hub
+```
+
+Also in [blockgameentity/pkgs](https://github.com/blockgameentity/pkgs) (the
+binary cache at https://nix.desu.re).
