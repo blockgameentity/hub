@@ -52,10 +52,13 @@ fn describe(status: &str) -> String {
 
 fn wake_builders(cfg: &Config) {
     for (name, node) in &cfg.nodes {
-        if node.builds && node.sleeps && *name != cfg.me {
+        // Every build server that can be woken: the sleeping worker, and a
+        // desktop that is switched off (it has a MAC, so Wake-on-LAN starts it).
+        // One that is already up answers at once.
+        if node.builds && (node.sleeps || node.mac.is_some()) && *name != cfg.me {
             let cfg = cfg.clone();
             let name = name.clone();
-            // Do not wait: the build starts now and the worker joins in once
+            // Do not wait: the build starts now and each machine joins in once
             // it is up and has registered with the scheduler.
             std::thread::spawn(move || {
                 if let Err(e) = fleet::wake(&cfg, &name, 120) {

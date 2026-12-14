@@ -121,7 +121,7 @@ enum Top {
         /// The cargo command (build, test, clippy, ...).
         #[arg(long, default_value = "build")]
         cmd: String,
-        /// Do not wake sleeping build servers.
+        /// Do not wake build servers that are asleep or off.
         #[arg(long)]
         no_wake: bool,
         /// Only show the build servers.

@@ -98,7 +98,7 @@ pub struct Node {
     /// Suspends itself when idle (`hub idle`); the hub wakes it for work.
     #[serde(default)]
     pub sleeps: bool,
-    /// Runs an sccache-dist build server: `hub build` wakes it.
+    /// Runs an sccache-dist build server: `hub build` wakes it (if it sleeps or has a `mac`).
     #[serde(default)]
     pub builds: bool,
 }
