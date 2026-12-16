@@ -5,7 +5,6 @@
 //! do. Commands that need the hub's state run there: from anywhere else they
 //! are forwarded over Tailscale SSH.
 //!
-//! Called as `mutq`, it is `hub queue`.
 
 mod build;
 mod capacity;
@@ -14,18 +13,13 @@ mod config;
 mod deploy;
 mod fleet;
 mod http;
-mod job;
 mod join;
 mod nodes;
-mod profile;
-mod pueue;
-mod queue;
-mod runner;
 mod serve;
 mod trustedboot;
 mod util;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
@@ -39,18 +33,6 @@ use config::Config;
 struct Cli {
     #[command(subcommand)]
     command: Top,
-}
-
-/// The same queue commands, called as `mutq`.
-#[derive(Parser)]
-#[command(
-    name = "mutq",
-    version,
-    about = "The cargo-mutants queue (`hub queue`)"
-)]
-struct Mutq {
-    #[command(subcommand)]
-    command: queue::Cmd,
 }
 
 /// `hub capacity`: what each machine can give the fleet's builds.
@@ -112,13 +94,10 @@ enum CloudCmd {
 
 #[derive(Subcommand)]
 enum Top {
-    /// The cargo-mutants queue (also installed as `mutq`).
-    #[command(subcommand, alias = "q")]
-    Queue(queue::Cmd),
     /// The cloud drives as the pool's cold tier.
     #[command(subcommand)]
     Cloud(CloudCmd),
-    /// Every machine: up, asleep or off, and its share of the queue.
+    /// Every machine: up, asleep or off.
     #[command(alias = "ls")]
     Nodes,
     /// Wake a sleeping node (Wake-on-LAN from the hub) and wait until it answers.
@@ -285,19 +264,7 @@ enum ClipCmd {
 }
 
 fn main() -> ExitCode {
-    let called = std::env::args_os()
-        .next()
-        .and_then(|a| {
-            Path::new(&a)
-                .file_name()
-                .map(|f| f.to_string_lossy().into_owned())
-        })
-        .unwrap_or_default();
-    let command = if called.starts_with("mutq") {
-        Top::Queue(Mutq::parse().command)
-    } else {
-        Cli::parse().command
-    };
+    let command = Cli::parse().command;
     let result = Config::load().and_then(|cfg| run(&cfg, &command));
     match result {
         Ok(code) => code,
@@ -310,7 +277,6 @@ fn main() -> ExitCode {
 
 fn run(cfg: &Config, cmd: &Top) -> Result<ExitCode> {
     match cmd {
-        Top::Queue(q) => queue::dispatch(cfg, q),
         Top::Cloud(CloudCmd::Tier { config, dry_run }) => {
             cloud::tier(&cloud::load(config)?, *dry_run).map(|()| ExitCode::SUCCESS)
         }

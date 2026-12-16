@@ -1,8 +1,8 @@
 [package]
-description = "One command for all of my machines: deploy, builds, logs, clipboard, the mutation-testing queue, wake and sleep"
+description = "One command for all of my machines: deploy, builds, logs, clipboard, wake and sleep"
 publish = false
 name = "hub"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 
 [dependencies]

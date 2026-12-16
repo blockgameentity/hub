@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -12,7 +12,7 @@ pub struct Config {
     /// This machine's node name.
     #[serde(rename = "self")]
     pub me: String,
-    /// The node that keeps the queue (pueue) and answers for the others.
+    /// The node that answers for the others.
     pub hub: String,
     pub nodes: BTreeMap<String, Node>,
     /// Where the shared services are, on the tailnet.
@@ -86,9 +86,9 @@ pub struct Node {
     /// What it is, for `hub nodes`: server, worker, desktop, laptop, mac...
     #[serde(default)]
     pub kind: String,
-    /// Runs queue jobs: the hub's pueue group that feeds it.
-    #[serde(default)]
-    pub queue: Option<QueueSlot>,
+    // Ignore retired queue metadata on machines awaiting a rebuild.
+    #[serde(default, rename = "queue")]
+    pub(crate) _legacy: Option<serde::de::IgnoredAny>,
     /// Wake-on-LAN: the MAC address of its wired interface.
     #[serde(default)]
     pub mac: Option<String>,
@@ -128,18 +128,6 @@ impl Node {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct QueueSlot {
-    pub group: String,
-    #[serde(default = "one")]
-    pub parallel: u32,
-}
-
-fn one() -> u32 {
-    1
-}
-
 impl Config {
     pub fn load() -> Result<Config> {
         match std::env::var_os("HUB_CONFIG") {
@@ -155,11 +143,11 @@ impl Config {
         }
     }
 
-    /// No config: the mutq setup from before hub (one server, desu).
+    /// No config: single-server fallback (one server, desu).
     fn fallback() -> Config {
         let hub = "desu".to_owned();
-        let ssh = std::env::var("MUTQ_HOST").unwrap_or_else(|_| "desu@desu".into());
-        let me = if std::env::var_os("MUTQ_LOCAL").is_some() {
+        let ssh = std::env::var("HUB_HOST").unwrap_or_else(|_| "desu@desu".into());
+        let me = if std::env::var_os("HUB_LOCAL").is_some() {
             hub.clone()
         } else {
             "client".into()
@@ -170,10 +158,6 @@ impl Config {
             Node {
                 ssh,
                 kind: "server".into(),
-                queue: Some(QueueSlot {
-                    group: "mutq".into(),
-                    parallel: 1,
-                }),
                 ..Node::default()
             },
         );
@@ -187,19 +171,9 @@ impl Config {
     }
 
     fn check(&self) -> Result<()> {
-        let hub = self
-            .nodes
+        self.nodes
             .get(&self.hub)
             .with_context(|| format!("hub {:?} is not among the nodes", self.hub))?;
-        if hub.queue.is_none() {
-            bail!("the hub ({}) needs a queue group", self.hub);
-        }
-        let mut groups: Vec<_> = self.queue_nodes().map(|(_, q)| &q.group).collect();
-        groups.sort();
-        groups.dedup();
-        if groups.len() != self.queue_nodes().count() {
-            bail!("two nodes share a queue group");
-        }
         Ok(())
     }
 
@@ -214,29 +188,6 @@ impl Config {
 
     pub fn hub_node(&self) -> &Node {
         &self.nodes[&self.hub]
-    }
-
-    /// Whether this machine runs queue jobs itself.
-    pub fn runs_jobs(&self) -> bool {
-        self.nodes.get(&self.me).is_some_and(|n| n.queue.is_some())
-    }
-
-    /// Nodes that run jobs, the hub first.
-    pub fn queue_nodes(&self) -> impl Iterator<Item = (&str, &QueueSlot)> {
-        let hub = std::iter::once(self.hub.as_str());
-        let rest = self
-            .nodes
-            .keys()
-            .map(String::as_str)
-            .filter(|n| *n != self.hub);
-        hub.chain(rest)
-            .filter_map(|n| self.nodes[n].queue.as_ref().map(|q| (n, q)))
-    }
-
-    pub fn node_for_group(&self, group: &str) -> Option<&str> {
-        self.queue_nodes()
-            .find(|(_, q)| q.group == group)
-            .map(|(n, _)| n)
     }
 
     pub fn node(&self, name: &str) -> Result<&Node> {
@@ -257,42 +208,9 @@ mod tests {
         Ok(c)
     }
 
-    const TWO: &str = r#"{
-        "self": "desktop", "hub": "desu",
-        "nodes": {
-            "desu": { "ssh": "desu@desu", "queue": { "group": "mutq" } },
-            "worker": { "ssh": "desu@worker", "queue": { "group": "mutq-worker" }, "sleeps": true, "mac": "aa:bb:cc:dd:ee:ff" },
-            "desktop": { "ssh": "desu@desktop" }
-        }
-    }"#;
-
-    #[test]
-    fn queue_nodes_hub_first() {
-        let c = parse(TWO).unwrap();
-        let names: Vec<_> = c.queue_nodes().map(|(n, _)| n).collect();
-        assert_eq!(names, ["desu", "worker"]);
-        assert_eq!(c.node_for_group("mutq-worker"), Some("worker"));
-        assert_eq!(c.node_for_group("default"), None);
-        assert!(!c.is_hub());
-        assert!(!c.runs_jobs());
-        assert_eq!(c.queue_nodes().next().unwrap().1.parallel, 1);
-    }
-
     #[test]
     fn rejects_bad_configs() {
         assert!(parse(r#"{"self":"a","hub":"x","nodes":{"a":{"ssh":"a"}}}"#).is_err());
-        assert!(parse(r#"{"self":"a","hub":"a","nodes":{"a":{"ssh":"a"}}}"#).is_err());
-        assert!(
-            parse(
-                r#"{"self":"a","hub":"a","nodes":{"a":{"ssh":"a","queue":{"group":"g"}},"b":{"ssh":"b","queue":{"group":"g"}}}}"#
-            )
-            .is_err()
-        );
-        assert!(
-            parse(
-                r#"{"self":"a","hub":"a","nodes":{"a":{"ssh":"a","queue":{"group":"g"},"typo":1}}}"#
-            )
-            .is_err()
-        );
+        assert!(parse(r#"{"self":"a","hub":"a","nodes":{"a":{"ssh":"a","typo":1}}}"#).is_err());
     }
 }

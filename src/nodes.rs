@@ -129,15 +129,10 @@ fn tailnet_online() -> BTreeMap<String, bool> {
     m
 }
 
-/// `hub nodes`: every machine, whether it is up, and its share of the queue.
+/// `hub nodes`: every machine, whether it is up.
 pub fn list(cfg: &Config) -> Result<()> {
     let online = tailnet_online();
-    let tasks = if cfg.is_hub() {
-        crate::pueue::tasks().ok()
-    } else {
-        None
-    };
-    println!("{:<10} {:<8} {:<9} QUEUE", "NODE", "KIND", "STATE");
+    println!("{:<10} {:<8} {:<9}", "NODE", "KIND", "STATE");
     for (name, node) in &cfg.nodes {
         let h = host(node).split('.').next().unwrap_or("").to_lowercase();
         let up = online.get(&h).copied();
@@ -151,44 +146,18 @@ pub fn list(cfg: &Config) -> Result<()> {
         if *name == cfg.hub {
             role.push_str("hub");
         }
-        let queue = match (&node.queue, &tasks) {
-            (Some(q), Some(t)) => {
-                let (queued, running) = crate::pueue::load(t, &q.group);
-                format!("{running} running, {queued} queued")
-            }
-            (Some(_), None) => "runs jobs".into(),
-            (None, _) => "-".into(),
-        };
         let kind = if role.is_empty() {
             node.kind.clone()
         } else {
             format!("{} ({role})", node.kind)
         };
-        println!("{name:<10} {kind:<8} {state:<9} {queue}");
+        println!("{name:<10} {kind:<8} {state:<9}");
     }
     Ok(())
 }
 
 /// Why this machine is busy, or None when it may sleep.
 fn busy(load_max: f64) -> Option<String> {
-    // A queue job (`hub queue run`, or `mutq run` from the hub over SSH).
-    if let Ok(dir) = std::fs::read_dir("/proc") {
-        for e in dir.flatten() {
-            let Ok(cmd) = std::fs::read(e.path().join("cmdline")) else {
-                continue;
-            };
-            let args: Vec<&[u8]> = cmd.split(|b| *b == 0).collect();
-            let prog = args
-                .first()
-                .map(|a| String::from_utf8_lossy(a).into_owned())
-                .unwrap_or_default();
-            let base = prog.rsplit('/').next().unwrap_or("");
-            let ours = base.contains("mutq") || base.contains("hub");
-            if ours && args.iter().any(|a| *a == b"run") {
-                return Some("a queue job is running".into());
-            }
-        }
-    }
     // nix-daemon forks one process per client: more than the listener is a
     // build or a copy in progress.
     let daemons = std::fs::read_dir("/proc")

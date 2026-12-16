@@ -5,7 +5,7 @@
 //! server keeps some for its services), once for each kind of build:
 //!
 //!   nix      Nix builds come first. Work at idle priority (niced: sccache-dist
-//!            compiles, queue jobs) gives way to them, so it counts as free;
+//!            compiles, background jobs) gives way to them, so it counts as free;
 //!            everything else, Nix builds included, counts as busy.
 //!   sccache  `hub build`'s compiles take what nothing else wants: everything
 //!            counts as busy except those compiles themselves (the scheduler
@@ -581,7 +581,7 @@ mod tests {
         let mut s = BTreeMap::new();
         s.insert("desu".to_owned(), seen(12, 9.6, 9.6, 5));
         s.insert("desktop".to_owned(), seen(28, 28.0, 3.0, 5)); // someone is gaming
-        s.insert("worker".to_owned(), seen(4, 4.0, 0.2, 5)); // a queue job
+        s.insert("worker".to_owned(), seen(4, 4.0, 0.2, 5)); // a background job
         let m = nix_machines(&cfg, &s, true, "/k");
         assert_eq!(
             m,

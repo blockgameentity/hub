@@ -9,12 +9,9 @@ state is forwarded to it over Tailscale SSH.
 
 | Command | |
 | --- | --- |
-| `hub queue add OWNER/REPO` | Queue a cargo-mutants pass; Claude Code fixes the tests from the results and opens a pull request. `--shards N`, `-p PKG`, `--on NODE`. |
-| `hub queue status` / `log` / `follow` / `cancel` | The queue, per node. |
-| `hub nodes` | Every machine: up, asleep or off, and its share of the queue. |
+| `hub nodes` | Every machine: up, asleep or off. |
 | `hub wake NODE` | Wake-on-LAN from the hub, then wait until it answers. |
 | `hub idle` | On a worker, from a timer: suspend after 30 idle minutes. |
-| `hub queue balance` | On the hub, from a timer: idle nodes take queued jobs (woken first). |
 | `hub cloud tier` / `status` | On the hub, nightly: old files from full local disks move to the encrypted cloud drives (rclone), keeping their paths in the pool. |
 | `hub deploy [NODE]` | Put the pushed nixos-config commit on a machine: it builds there, asks for sudo once, switches in a transient unit, and switches back by itself if the machine falls off the tailnet. `--push`, `--boot`, `--rollback`. |
 | `hub build [ARGS]` | `cargo build ARGS` with every machine's cores (sccache-dist; build servers that are asleep or off are woken over Wake-on-LAN). `--cmd test`, `--status`. |
@@ -27,7 +24,6 @@ state is forwarded to it over Tailscale SSH.
 | `hub trusted-boot` | Secure Boot with our own keys, then TPM2 unlock; run once per step. |
 | `hub serve` | On the hub: the tailnet daemon behind `wake`, `clip` and `capacity`, so they need no SSH login. |
 
-`mutq` is the same binary: `mutq add ...` is `hub queue add ...`.
 
 ## Over the tailnet, without SSH
 
@@ -44,7 +40,7 @@ them with their age.
 
 Each machine measures what it can give below its ceiling (the share of its
 threads the fleet may fill), twice: Nix builds come first, so idle-priority
-work (niced: sccache-dist, queue jobs) counts as free for them; `hub build`'s
+work (niced: sccache-dist) counts as free for them; `hub build`'s
 compiles take what nothing else wants, so everything but themselves counts
 as busy. Load that takes room away counts within seconds; room comes back
 over about a minute. The sccache-dist build server offers the scheduler its
@@ -56,16 +52,7 @@ least half of what the sending machine has. A builder with less than one
 free thread drops out; a sleeping one is listed (and woken) only where
 `--wake-sleepers` says so.
 
-## How the queue spreads
-
-The queue is [pueue](https://github.com/Nukesor/pueue) on the hub, one group
-per node that runs jobs. `add` puts jobs in the hub's group. Every few minutes
-`balance` gives each node with a free slot and nothing queued one job from the
-back of the busiest line; a sleeping node is woken and served once it answers.
-A job in another node's group runs there over SSH, its output streaming into
-pueue on the hub, so `log` and `follow` work the same for every node. A node
-that never wakes gets the job sent back to the hub's line. `add --on NODE`
-pins a job to a node.
+Mutation testing is now handled by [Desmonika](https://github.com/blockgameentity/desmonika).
 
 ## Build
 

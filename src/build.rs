@@ -113,7 +113,10 @@ mod tests {
     #[test]
     fn status_lines() {
         let s = r#"{"SchedulerStatus":["http://desu:10600/",{"num_servers":3,"num_cpus":44,"in_progress":2}]}"#;
-        assert_eq!(describe(s), "3 build servers, 44 CPUs offered, 2 jobs running");
+        assert_eq!(
+            describe(s),
+            "3 build servers, 44 CPUs offered, 2 jobs running"
+        );
         assert!(describe("\"Disabled\"").contains("off"));
         assert_eq!(describe(""), "sccache is not running");
     }
